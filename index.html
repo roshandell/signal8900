@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Crypto Signals — بدون پروکسی (CoinGecko)</title>
+<link rel="preconnect" href="https://unpkg.com">
+<style>
+:root{--bg:#071022;--panel:#0f1724;--muted:#9fb3c8;--txt:#e8f0f8;--green:#16c784;--red:#ea3943;--blue:#3b82f6}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(#071022,#03060a);color:var(--txt);font-family:Tahoma,Arial}
+.container{max-width:1100px;margin:16px auto;padding:12px;display:grid;gap:12px}
+.card{background:linear-gradient(180deg,var(--panel),#0b1320);border:1px solid #ffffff10;border-radius:12px;padding:12px}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+label{font-size:12px;color:var(--muted)} input,select,button{width:100%;padding:8px;border-radius:8px;border:1px solid #ffffff20;background:#071428;color:var(--txt)}
+button{cursor:pointer;background:var(--blue);border:none} button.ghost{background:transparent;border:1px solid #ffffff33}
+.badge{display:inline-block;padding:6px 10px;border-radius:999px;font-weight:700}
+.buy{background:#16c78422;color:#16c784}.sell{background:#ea394322;color:#ea3943}.neutral{background:#3b82f622;color:#3b82f6}
+.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:8px} .kpi{background:#071428;border:1px solid #ffffff20;border-radius:8px;padding:8px;min-height:56px}
+small.code{font-family:monospace;opacity:.9}
+#chart{height:340px}
+.note{color:#ffd27a;font-size:12px}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="card">
+    <h2 style="margin:0 0 8px 0">پنل سیگنال (بدون پروکسی)</h2>
+    <div class="note">منبع دیتا: CoinGecko (BTC/USDT ≈ BTC/USD). اگر دسترسی ندارید، «Demo Mode» را بزنید.</div>
+    <div class="controls" style="margin-top:8px">
+      <div><label>نماد</label><select id="sym"><option value="bitcoin">BTC</option></select></div>
+      <div><label>تایم‌فریم</label><select id="tf"><option value="1">۱ روز اخیر (1m)</option><option value="7">۷ روز (5m)</option></select></div>
+      <div><label>حد آستانه امتیاز خرید/فروش</label><input id="thr" type="number" step="1" value="20"/></div>
+      <div style="display:flex;gap:8px;align-items:end">
+        <button id="btnLoad">بارگذاری/به‌روزرسانی</button>
+        <button id="btnDemo" class="ghost">Demo Mode</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div>
+        <div class="muted">سیگنال جاری</div>
+        <div id="sig" class="badge neutral">خنثی</div>
+        <div class="muted" style="margin-top:6px">
+          <small class="code">قیمت: <span id="price">—</span></small> |
+          <small class="code">RSI: <span id="rsi">—</span></small> |
+          <small class="code">MACD: <span id="macd">—</span></small> |
+          <small class="code">ATR%: <span id="atrp">—</span></small>
+        </div>
+      </div>
+      <div><button id="btnAuto" class="ghost">خودکار: خاموش</button></div>
+    </div>
+
+    <div id="chart"></div>
+
+    <div class="kpis" style="margin-top:10px">
+      <div class="kpi"><div class="muted">امتیاز</div><div id="score">0</div></div>
+      <div class="kpi"><div class="muted">Q%</div><div id="q">—</div></div>
+      <div class="kpi"><div class="muted">Winrate*</div><div id="wr">—</div></div>
+      <div class="kpi"><div class="muted">EMA12</div><div id="ema12">—</div></div>
+      <div class="kpi"><div class="muted">EMA26</div><div id="ema26">—</div></div>
+      <div class="kpi"><div class="muted">آخرین زمان</div><div id="ts">—</div></div>
+    </div>
+    <div class="note" style="margin-top:8px">*برآوردی از روی امتیاز+کیفیت؛ آموزشی است.</div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/lightweight-charts@4.0.1/dist/lightweight-charts.standalone.production.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const fmt=n=>Number(n).toLocaleString('fa-IR',{maximumFractionDigits:2});
+let autoTimer=null;
+
+// ===== اندیکاتورها =====
+const EMA=(v,p)=>{if(!v.length)return[];const k=2/(p+1);let r=[],prev=v[0];for(let i=0;i<v.length;i++){const x=v[i];prev=i? (x-prev)*k+prev : x;r.push(prev)}return r}
+const SMA=(v,p)=>v.map((_,i)=> i<p-1? null : v.slice(i-p+1,i+1).reduce((a,b)=>a+b,0)/p)
+function RSI(v,p=14){const r=Array(v.length).fill(null);if(v.length<=p) return r;let g=0,l=0;for(let i=1;i<=p;i++){const d=v[i]-v[i-1];if(d>0)g+=d;else l-=d}
+let avgG=g/p,avgL=l/p;r[p]=100-100/(1+(avgG/(avgL||1e-9)));for(let i=p+1;i<v.length;i++){const d=v[i]-v[i-1];const G=Math.max(0,d),L=Math.max(0,-d);avgG=(avgG*(p-1)+G)/p;avgL=(avgL*(p-1)+L)/p;r[i]=100-100/(1+(avgG/(avgL||1e-9)))}return r}
+function MACD(v,fast=12,slow=26,sig=9){const ef=EMA(v,fast),es=EMA(v,slow);const m=ef.map((x,i)=>x-es[i]);const s=EMA(m,sig);return{m, s, h:m.map((x,i)=>x-(s[i]||0))}}
+function ATR(ohlc,p=14){if(ohlc.length<p+1) return null;const TR=[];for(let i=1;i<ohlc.length;i++){const [,h,l]=ohlc[i];const pc=ohlc[i-1][3];TR.push(Math.max(h-l,Math.abs(h-pc),Math.abs(l-pc)))}const seg=TR.slice(-p);return seg.reduce((a,b)=>a+b,0)/p}
+
+// ===== نمودار =====
+const chart=LightweightCharts.createChart(document.querySelector('#chart'),{layout:{background:{type:'solid',color:'#0b1320'},textColor:'#dbe6f1'},grid:{horzLines:{color:'#1d2a3a'},vertLines:{color:'#1d2a3a'}},timeScale:{timeVisible:true,secondsVisible:false}});
+const series=chart.addAreaSeries({lineColor:'#3b82f6', topColor:'rgba(59,130,246,.25)', bottomColor:'rgba(59,130,246,.03)'});
+
+// ===== دیتا: CoinGecko =====
+async function fetchCoingecko(days){
+  // days=1 -> interval=minute ، days=7 -> hourly/5m approx
+  const sym=$('sym').value; // bitcoin
+  const url=`https://api.coingecko.com/api/v3/coins/${sym}/market_chart?vs_currency=usd&days=${days}&precision=6`;
+  const r=await fetch(url); if(!r.ok) throw new Error('CoinGecko error');
+  const js=await r.json();
+  // prices: [ [ts, price], ... ]  ts(ms)
+  return js.prices.map(([t,p])=>({ time: Math.floor(t/1000), value: p }));
+}
+
+// Demo mode: تولید دیتا
+function genDemo(n=300, start=30000){
+  let v=start;const out=[];for(let i=0;i<n;i++){v+= (Math.random()-0.5)*50; out.push({time: Math.floor(Date.now()/1000)-(n-i)*60, value: Math.max(100, v)})}
+  return out;
+}
+
+// ارزیابی سیگنال
+function evaluate(values){
+  const closes = values.map(x=>x.value);
+  const ema12=EMA(closes,12), ema26=EMA(closes,26), rsi=RSI(closes,14), mac=MACD(closes);
+  const i=closes.length-1;
+  let score=0, quality=50;
+
+  const emaBull=ema12[i]>ema26[i], emaUp=ema12[i-1]<=ema26[i-1] && ema12[i]>ema26[i];
+  const emaDown=ema12[i-1]>=ema26[i-1] && ema12[i]<ema26[i];
+  score+=(emaBull?8:-8)+(emaUp?20:0)-(emaDown?20:0);
+  if(rsi[i]!=null){ const r=rsi[i]; if(r<30){score+=20;quality+=10}else if(r>70){score-=20}else score+=(r>50?5:-5) }
+  const up=mac.m[i-1]<=mac.s[i-1] && mac.m[i]>mac.s[i]; const down=mac.m[i-1]>=mac.s[i-1] && mac.m[i]<mac.s[i];
+  if(up){score+=18;quality+=10} if(down){score-=18} score+=(mac.m[i]>mac.s[i]?4:-4);
+
+  // ATR%
+  const ohlc = values.map(v=>[v.value,v.value*1.003,v.value*0.997,v.value]); // تقریبی برای ATR
+  const atr=ATR(ohlc,14); const atrp = atr? (100*atr/closes[i]) : null;
+  if(atrp!=null){ if(atrp<0.2 || atrp>5) quality-=10; else quality+=8; }
+
+  score=Math.max(-100,Math.min(100, Math.round(score)));
+  quality=Math.max(0,Math.min(100, Math.round(quality)));
+  const Pwin = Math.max(0,Math.min(1, 0.5*(1/(1+Math.exp(-score/22))) + 0.5*(quality/100) ));
+
+  // برچسب
+  const thr=+$('thr').value;
+  let label='خنثی', css='neutral';
+  if(score>=thr && quality>=60) { label='خرید (Buy)'; css='buy'; }
+  else if(score<=-thr && quality>=60) { label='فروش (Sell)'; css='sell'; }
+
+  return {score,quality,Pwin, ema12:ema12[i], ema26:ema26[i], rsi:(rsi[i]??0), macd:(mac.m[i]-(mac.s[i]||0)), atrp};
+}
+
+async function loadData(mode){
+  try{
+    let data;
+    if(mode==='demo') data = genDemo();
+    else{
+      const days=$('tf').value;
+      data = await fetchCoingecko(days);
+    }
+    series.setData(data);
+    const last = data[data.length-1];
+    const res = evaluate(data);
+
+    $('price').textContent=fmt(last.value);
+    $('rsi').textContent=res.rsi.toFixed(1);
+    $('macd').textContent=res.macd.toFixed(4);
+    $('atrp').textContent=res.atrp?res.atrp.toFixed(2):'—';
+    $('score').textContent=res.score;
+    $('q').textContent=res.quality;
+    $('wr').textContent=(res.Pwin*100).toFixed(1)+'%';
+    $('ema12').textContent=res.ema12?fmt(res.ema12):'—';
+    $('ema26').textContent=res.ema26?fmt(res.ema26):'—';
+    $('ts').textContent=new Date(last.time*1000).toLocaleString('fa-IR');
+
+    const s=$('sig'); s.textContent = (res.score>=+$('thr').value && res.quality>=60) ? (res.score>0?'خرید (Buy)':'فروش (Sell)') : 'خنثی';
+    s.className='badge ' + ((res.score>=+$('thr').value && res.quality>=60)? (res.score>0?'buy':'sell') : 'neutral');
+  }catch(e){
+    alert('دریافت دیتا نشد. اگر CoinGecko بسته است از Demo Mode استفاده کن.\n'+e);
+  }
+}
+
+$('btnLoad').onclick=()=>loadData();
+$('btnDemo').onclick=()=>loadData('demo');
+
+// به‌روزرسانی خودکار هر 30 ثانیه
+$('btnAuto').onclick=()=>{
+  if(autoTimer){ clearInterval(autoTimer); autoTimer=null; $('btnAuto').textContent='خودکار: خاموش'; return; }
+  $('btnAuto').textContent='خودکار: روشن';
+  loadData();
+  autoTimer=setInterval(loadData, 30000);
+};
+
+// اولین بار
+loadData();
+</script>
+</body>
+</html>
